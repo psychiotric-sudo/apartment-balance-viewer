@@ -1,0 +1,1486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ledger — Boarding House Records Viewer</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<style>
+  /* ======================================================
+     DESIGN TOKENS — Ledger aesthetic
+     Dark, paper-under-lamplight accounting book. Neutrals
+     carry the interface; a single warm brass accent marks
+     money in motion. Mono typeface for every figure —
+     numbers should look counted, not decorated.
+     ====================================================== */
+  :root {
+    --grid: 8px;
+
+    --bg-base: #15151a;
+    --bg-raised: #1c1c22;
+    --bg-inset: #101014;
+    --bg-hover: #232329;
+
+    --line: #2c2c34;
+    --line-soft: #232329;
+
+    --ink-primary: #e8e6df;
+    --ink-secondary: #9d9ba3;
+    --ink-tertiary: #6b6975;
+
+    --brass: #c9a15a;
+    --brass-dim: #8a7245;
+    --brass-bg: rgba(201, 161, 90, 0.12);
+
+    --credit: #6fae7f;
+    --credit-bg: rgba(111, 174, 127, 0.12);
+    --debit: #c76a5f;
+    --debit-bg: rgba(199, 106, 95, 0.12);
+    --pending: #c9a15a;
+    --pending-bg: rgba(201, 161, 90, 0.12);
+
+    --font-ui: 'Outfit', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 16px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-base);
+    color: var(--ink-primary);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-image:
+      radial-gradient(ellipse 1200px 600px at 15% -10%, rgba(201, 161, 90, 0.06), transparent 60%),
+      radial-gradient(ellipse 900px 500px at 100% 0%, rgba(111, 174, 127, 0.04), transparent 55%);
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+
+  ::selection { background: var(--brass-bg); color: var(--brass); }
+
+  button { font-family: inherit; }
+
+  /* ---------- Layout shell ---------- */
+  .app-shell {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: calc(var(--grid) * 5) calc(var(--grid) * 3) calc(var(--grid) * 10);
+  }
+
+  .masthead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--grid) * 3);
+    margin-bottom: calc(var(--grid) * 4);
+    flex-wrap: wrap;
+  }
+
+  .masthead-identity {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--grid) * 2);
+  }
+
+  .masthead-mark {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    background: linear-gradient(155deg, var(--brass), var(--brass-dim));
+    display: grid;
+    place-items: center;
+    color: #17140d;
+    flex-shrink: 0;
+  }
+
+  .masthead-mark svg { width: 22px; height: 22px; }
+
+  .masthead-titles h1 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .masthead-titles p {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: var(--ink-tertiary);
+  }
+
+  .masthead-actions {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--grid) * 1.5);
+  }
+
+  .file-chip {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--ink-secondary);
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    padding: 7px 12px;
+    border-radius: 999px;
+  }
+
+  .file-chip.is-visible { display: inline-flex; }
+  .file-chip svg { width: 14px; height: 14px; color: var(--credit); flex-shrink: 0; }
+  .file-chip strong { color: var(--ink-primary); font-weight: 600; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg-raised);
+    color: var(--ink-primary);
+    padding: 9px 16px;
+    border-radius: var(--radius-sm);
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+  }
+
+  .btn:hover { background: var(--bg-hover); border-color: var(--ink-tertiary); }
+  .btn:active { transform: translateY(1px); }
+  .btn svg { width: 15px; height: 15px; }
+
+  .btn-brass {
+    background: var(--brass);
+    border-color: var(--brass);
+    color: #17140d;
+    font-weight: 600;
+  }
+
+  .btn-brass:hover { background: #d6ad68; border-color: #d6ad68; }
+
+  /* ---------- Empty state / dropzone ---------- */
+  .dropzone {
+    border: 1.5px dashed var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--bg-raised);
+    padding: calc(var(--grid) * 10) calc(var(--grid) * 4);
+    text-align: center;
+    transition: border-color 0.18s ease, background 0.18s ease;
+  }
+
+  .dropzone.is-dragging {
+    border-color: var(--brass);
+    background: var(--brass-bg);
+  }
+
+  .dropzone-icon {
+    width: 56px;
+    height: 56px;
+    margin: 0 auto calc(var(--grid) * 2.5);
+    border-radius: 50%;
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    display: grid;
+    place-items: center;
+  }
+
+  .dropzone-icon svg { width: 24px; height: 24px; color: var(--brass); }
+
+  .dropzone h2 {
+    margin: 0 0 8px;
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  .dropzone p {
+    margin: 0 0 calc(var(--grid) * 3);
+    color: var(--ink-tertiary);
+    font-size: 13.5px;
+    max-width: 380px;
+    margin-left: auto;
+    margin-right: auto;
+    line-height: 1.6;
+  }
+
+  #file-input { display: none; }
+
+  /* ---------- Tabs ---------- */
+  .workspace { display: none; }
+  .workspace.is-visible { display: block; }
+
+  .tab-bar {
+    display: flex;
+    gap: 4px;
+    background: var(--bg-inset);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-md);
+    padding: 4px;
+    margin-bottom: calc(var(--grid) * 3);
+    width: fit-content;
+  }
+
+  .tab-button {
+    border: none;
+    background: transparent;
+    color: var(--ink-tertiary);
+    padding: 8px 16px;
+    border-radius: 7px;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .tab-button svg { width: 15px; height: 15px; }
+  .tab-button:hover { color: var(--ink-primary); }
+
+  .tab-button.is-active {
+    background: var(--bg-raised);
+    color: var(--brass);
+    box-shadow: 0 1px 0 var(--line) inset;
+  }
+
+  .tab-panel { display: none; animation: fade-rise 0.28s ease both; }
+  .tab-panel.is-active { display: block; }
+
+  @keyframes fade-rise {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ---------- Stat cards ---------- */
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: calc(var(--grid) * 2);
+    margin-bottom: calc(var(--grid) * 3);
+  }
+
+  .stat-card {
+    background: var(--bg-raised);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-md);
+    padding: calc(var(--grid) * 2.5);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .stat-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 2px;
+    background: var(--accent-color, var(--brass));
+  }
+
+  .stat-label {
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-tertiary);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .stat-label svg { width: 13px; height: 13px; }
+
+  .stat-value {
+    font-family: var(--font-mono);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .stat-sub {
+    font-size: 12px;
+    color: var(--ink-tertiary);
+    margin-top: 4px;
+  }
+
+  /* ---------- Panels / cards ---------- */
+  .panel {
+    background: var(--bg-raised);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-lg);
+    padding: calc(var(--grid) * 3);
+    margin-bottom: calc(var(--grid) * 3);
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: calc(var(--grid) * 2.5);
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .panel-header h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .panel-header .hint {
+    font-size: 12px;
+    color: var(--ink-tertiary);
+  }
+
+  .charts-row {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: calc(var(--grid) * 3);
+  }
+
+  .chart-box { position: relative; height: 240px; }
+
+  /* ---------- Boarder cards ---------- */
+  .boarder-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: calc(var(--grid) * 2);
+  }
+
+  .boarder-card {
+    background: var(--bg-inset);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-md);
+    padding: calc(var(--grid) * 2);
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+
+  .boarder-card:hover { border-color: var(--ink-tertiary); transform: translateY(-1px); }
+
+  .boarder-card-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: calc(var(--grid) * 1.75);
+  }
+
+  .avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 14px;
+    color: #17140d;
+    flex-shrink: 0;
+  }
+
+  .boarder-name-block { min-width: 0; }
+
+  .boarder-name {
+    font-weight: 600;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .boarder-username {
+    font-size: 11.5px;
+    color: var(--ink-tertiary);
+    font-family: var(--font-mono);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 3px 8px;
+    border-radius: 999px;
+  }
+
+  .badge-admin { background: var(--brass-bg); color: var(--brass); }
+  .badge-boarder { background: var(--bg-hover); color: var(--ink-secondary); }
+  .badge-active { background: var(--credit-bg); color: var(--credit); }
+  .badge-inactive { background: var(--debit-bg); color: var(--debit); }
+  .badge-paid { background: var(--credit-bg); color: var(--credit); }
+  .badge-pending { background: var(--pending-bg); color: var(--pending); }
+
+  .boarder-card-tags { display: flex; gap: 6px; margin-bottom: calc(var(--grid) * 1.5); flex-wrap: wrap; }
+
+  .boarder-balance-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding-top: calc(var(--grid) * 1.5);
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .boarder-balance-label { font-size: 11.5px; color: var(--ink-tertiary); }
+
+  .boarder-balance-value {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 15px;
+  }
+
+  .value-credit { color: var(--credit); }
+  .value-debit { color: var(--debit); }
+  .value-neutral { color: var(--ink-secondary); }
+
+  .boarder-card-since {
+    font-size: 11px;
+    color: var(--ink-tertiary);
+    margin-top: 8px;
+  }
+
+  /* ---------- Toolbar (search / filter) ---------- */
+  .toolbar {
+    display: flex;
+    gap: calc(var(--grid) * 1.5);
+    margin-bottom: calc(var(--grid) * 2.5);
+    flex-wrap: wrap;
+  }
+
+  .search-field {
+    position: relative;
+    flex: 1 1 220px;
+  }
+
+  .search-field svg {
+    position: absolute;
+    left: 12px; top: 50%;
+    transform: translateY(-50%);
+    width: 15px; height: 15px;
+    color: var(--ink-tertiary);
+    pointer-events: none;
+  }
+
+  .search-field input {
+    width: 100%;
+    background: var(--bg-inset);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-sm);
+    padding: 9px 12px 9px 34px;
+    color: var(--ink-primary);
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+  }
+
+  .search-field input:focus { outline: none; border-color: var(--brass-dim); }
+  .search-field input::placeholder { color: var(--ink-tertiary); }
+
+  select.filter-select {
+    background: var(--bg-inset);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-sm);
+    color: var(--ink-primary);
+    padding: 9px 30px 9px 12px;
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    cursor: pointer;
+    appearance: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b6975' stroke-width='2'><path d='M6 9l6 6 6-6'/></svg>");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
+
+  select.filter-select:focus { outline: none; border-color: var(--brass-dim); }
+
+  /* ---------- Table ---------- */
+  .table-scroll { overflow-x: auto; }
+
+  table.record-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .record-table thead th {
+    text-align: left;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-tertiary);
+    font-weight: 600;
+    padding: 0 12px 10px;
+    border-bottom: 1px solid var(--line-soft);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .record-table thead th:hover { color: var(--ink-secondary); }
+
+  .record-table thead th .sort-arrow { opacity: 0.4; margin-left: 4px; font-size: 10px; }
+  .record-table thead th.is-sorted .sort-arrow { opacity: 1; color: var(--brass); }
+
+  .record-table tbody td {
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--line-soft);
+    vertical-align: middle;
+  }
+
+  .record-table tbody tr:last-child td { border-bottom: none; }
+  .record-table tbody tr:hover { background: var(--bg-hover); }
+
+  .cell-amount { font-family: var(--font-mono); font-weight: 600; text-align: right; }
+  .cell-mono { font-family: var(--font-mono); color: var(--ink-secondary); font-size: 12.5px; }
+  .cell-person { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+
+  .mini-avatar {
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 700;
+    color: #17140d;
+    flex-shrink: 0;
+  }
+
+  .category-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: var(--bg-hover);
+    color: var(--ink-secondary);
+  }
+
+  .category-pill svg { width: 12px; height: 12px; }
+
+  .empty-row-message {
+    text-align: center;
+    padding: calc(var(--grid) * 5) 0;
+    color: var(--ink-tertiary);
+    font-size: 13px;
+  }
+
+  .table-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: calc(var(--grid) * 2);
+    font-size: 12px;
+    color: var(--ink-tertiary);
+  }
+
+  /* ---------- Footer note ---------- */
+  .privacy-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-content: center;
+    font-size: 12px;
+    color: var(--ink-tertiary);
+    margin-top: calc(var(--grid) * 5);
+  }
+
+  .privacy-note svg { width: 14px; height: 14px; color: var(--credit); }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 880px) {
+    .stat-grid { grid-template-columns: repeat(2, 1fr); }
+    .charts-row { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 560px) {
+    .stat-grid { grid-template-columns: 1fr; }
+    .masthead { flex-direction: column; align-items: flex-start; }
+  }
+
+  /* ---------- Focus visibility (a11y) ---------- */
+  a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--brass);
+    outline-offset: 2px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden;
+    clip: rect(0,0,0,0);
+    white-space: nowrap;
+    border: 0;
+  }
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+
+  <header class="masthead">
+    <div class="masthead-identity">
+      <div class="masthead-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18.4 8.6 12 15l-3-3-4 4"/></svg>
+      </div>
+      <div class="masthead-titles">
+        <h1>Ledger</h1>
+        <p>Boarding house records viewer</p>
+      </div>
+    </div>
+    <div class="masthead-actions">
+      <span class="file-chip" id="file-chip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        <strong id="file-chip-name">—</strong>
+      </span>
+      <button class="btn" id="load-another-button" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        Load another file
+      </button>
+    </div>
+  </header>
+
+  <input type="file" id="file-input" accept="application/json,.json">
+
+  <section class="dropzone" id="dropzone">
+    <div class="dropzone-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+    </div>
+    <h2>Drop a backup file here</h2>
+    <p>Reads a boarding-house records export (profiles, expenses, payments) and lays it out for browsing. The file never leaves this browser tab.</p>
+    <button class="btn btn-brass" id="browse-button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
+      Choose JSON file
+    </button>
+  </section>
+
+  <main class="workspace" id="workspace">
+
+    <nav class="tab-bar" role="tablist" aria-label="Record sections">
+      <button class="tab-button is-active" data-tab="overview" role="tab" aria-selected="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
+        Overview
+      </button>
+      <button class="tab-button" data-tab="boarders" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        Boarders
+      </button>
+      <button class="tab-button" data-tab="expenses" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 9V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/><path d="M13 12h8l-3-3m0 6 3-3"/></svg>
+        Expenses
+      </button>
+      <button class="tab-button" data-tab="payments" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+        Payments
+      </button>
+    </nav>
+
+    <!-- OVERVIEW -->
+    <section class="tab-panel is-active" data-panel="overview">
+      <div class="stat-grid" id="stat-grid"></div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h3>Money in motion</h3>
+          <span class="hint" id="overview-hint"></span>
+        </div>
+        <div class="charts-row">
+          <div class="chart-box"><canvas id="chart-categories"></canvas></div>
+          <div class="chart-box"><canvas id="chart-methods"></canvas></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h3>Balance by boarder</h3>
+          <span class="hint">Positive = money owed to the house · Negative = credit on file</span>
+        </div>
+        <div class="chart-box" style="height: 280px;"><canvas id="chart-balances"></canvas></div>
+      </div>
+    </section>
+
+    <!-- BOARDERS -->
+    <section class="tab-panel" data-panel="boarders">
+      <div class="panel">
+        <div class="toolbar">
+          <label class="search-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="boarder-search" placeholder="Search by name or username…">
+          </label>
+          <select class="filter-select" id="boarder-role-filter">
+            <option value="all">All roles</option>
+          </select>
+          <select class="filter-select" id="boarder-sort">
+            <option value="balance-desc">Balance: highest owed</option>
+            <option value="balance-asc">Balance: lowest owed</option>
+            <option value="name-asc">Name: A–Z</option>
+            <option value="recent">Recently added</option>
+          </select>
+        </div>
+        <div class="boarder-grid" id="boarder-grid"></div>
+      </div>
+    </section>
+
+    <!-- EXPENSES -->
+    <section class="tab-panel" data-panel="expenses">
+      <div class="panel">
+        <div class="toolbar">
+          <label class="search-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="expense-search" placeholder="Search by boarder or description…">
+          </label>
+          <select class="filter-select" id="expense-category-filter">
+            <option value="all">All categories</option>
+          </select>
+          <select class="filter-select" id="expense-status-filter">
+            <option value="all">All statuses</option>
+          </select>
+        </div>
+        <div class="table-scroll">
+          <table class="record-table" id="expense-table">
+            <thead>
+              <tr>
+                <th data-sort="boarder">Boarder <span class="sort-arrow">▾</span></th>
+                <th data-sort="category">Category <span class="sort-arrow">▾</span></th>
+                <th data-sort="amount">Amount <span class="sort-arrow">▾</span></th>
+                <th data-sort="status">Status <span class="sort-arrow">▾</span></th>
+                <th data-sort="due">Due date <span class="sort-arrow">▾</span></th>
+                <th data-sort="created" class="is-sorted">Charged <span class="sort-arrow">▾</span></th>
+              </tr>
+            </thead>
+            <tbody id="expense-table-body"></tbody>
+          </table>
+        </div>
+        <div class="table-footer"><span id="expense-count-label"></span></div>
+      </div>
+    </section>
+
+    <!-- PAYMENTS -->
+    <section class="tab-panel" data-panel="payments">
+      <div class="panel">
+        <div class="toolbar">
+          <label class="search-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="payment-search" placeholder="Search by boarder…">
+          </label>
+          <select class="filter-select" id="payment-category-filter">
+            <option value="all">All categories</option>
+          </select>
+          <select class="filter-select" id="payment-method-filter">
+            <option value="all">All methods</option>
+          </select>
+        </div>
+        <div class="table-scroll">
+          <table class="record-table" id="payment-table">
+            <thead>
+              <tr>
+                <th data-sort="boarder">Boarder <span class="sort-arrow">▾</span></th>
+                <th data-sort="category">Category <span class="sort-arrow">▾</span></th>
+                <th data-sort="method">Method <span class="sort-arrow">▾</span></th>
+                <th data-sort="amount">Amount <span class="sort-arrow">▾</span></th>
+                <th data-sort="date" class="is-sorted">Received <span class="sort-arrow">▾</span></th>
+              </tr>
+            </thead>
+            <tbody id="payment-table-body"></tbody>
+          </table>
+        </div>
+        <div class="table-footer"><span id="payment-count-label"></span></div>
+      </div>
+    </section>
+
+  </main>
+
+  <p class="privacy-note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+    Parsed entirely in your browser — nothing is uploaded anywhere.
+  </p>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ==========================================================
+     STATE
+     ========================================================== */
+  const state = {
+    records: null,
+    categoryChart: null,
+    methodChart: null,
+    balanceChart: null,
+    expenseSort: { key: 'created', direction: 'desc' },
+    paymentSort: { key: 'date', direction: 'desc' },
+  };
+
+  const CURRENCY_FORMATTER = new Intl.NumberFormat('en-PH', {
+    style: 'currency',
+    currency: 'PHP',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+
+  const DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: 'short', day: 'numeric',
+  });
+
+  const AVATAR_PALETTE = ['#c9a15a', '#6fae7f', '#7d94c7', '#c76a5f', '#a888c9', '#5fa8b0'];
+
+  /* ==========================================================
+     ELEMENT REFERENCES
+     ========================================================== */
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('file-input');
+  const browseButton = document.getElementById('browse-button');
+  const loadAnotherButton = document.getElementById('load-another-button');
+  const fileChip = document.getElementById('file-chip');
+  const fileChipName = document.getElementById('file-chip-name');
+  const workspace = document.getElementById('workspace');
+
+  /* ==========================================================
+     UTILITIES
+     ========================================================== */
+  function formatCurrency(amount) {
+    return CURRENCY_FORMATTER.format(Number(amount) || 0);
+  }
+
+  function formatDate(isoString) {
+    if (!isoString) return '—';
+    const parsed = new Date(isoString);
+    if (Number.isNaN(parsed.getTime())) return '—';
+    return DATE_FORMATTER.format(parsed);
+  }
+
+  function initialsFor(name) {
+    if (!name) return '?';
+    const parts = name.trim().split(/\s+/);
+    const first = parts[0]?.[0] || '';
+    const second = parts.length > 1 ? parts[parts.length - 1][0] : '';
+    return (first + second).toUpperCase();
+  }
+
+  function colorForName(name) {
+    const source = name || '';
+    let hash = 0;
+    for (let index = 0; index < source.length; index += 1) {
+      hash = source.charCodeAt(index) + ((hash << 5) - hash);
+    }
+    return AVATAR_PALETTE[Math.abs(hash) % AVATAR_PALETTE.length];
+  }
+
+  function escapeHtml(value) {
+    const text = String(value ?? '');
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function populateSelectOptions(selectElement, values, placeholderLabel) {
+    const uniqueValues = Array.from(new Set(values)).sort();
+    selectElement.innerHTML = `<option value="all">${placeholderLabel}</option>`;
+    uniqueValues.forEach((value) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      selectElement.appendChild(option);
+    });
+  }
+
+  /* ==========================================================
+     FILE LOADING
+     ========================================================== */
+  function readFile(file) {
+    if (!file) return;
+
+    const looksLikeJson = file.type === 'application/json' || file.name.toLowerCase().endsWith('.json');
+    if (!looksLikeJson) {
+      showError('That doesn\u2019t look like a JSON file', `"${file.name}" needs a .json extension. Export a backup and try again.`);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => handleFileText(String(reader.result), file.name);
+    reader.onerror = () => showError('Could not read the file', 'The browser reported a read error before parsing even began. Try selecting the file again.');
+    reader.readAsText(file);
+  }
+
+  function handleFileText(text, fileName) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (parseError) {
+      showError('This file isn\u2019t valid JSON', parseError.message);
+      return;
+    }
+
+    const validationError = validateRecordsShape(parsed);
+    if (validationError) {
+      showError('Unexpected file structure', validationError);
+      return;
+    }
+
+    state.records = parsed;
+    fileChipName.textContent = fileName;
+    fileChip.classList.add('is-visible');
+    loadAnotherButton.style.display = 'inline-flex';
+    dropzone.style.display = 'none';
+    workspace.classList.add('is-visible');
+
+    renderEverything();
+
+    Swal.fire({
+      icon: 'success',
+      title: 'Records loaded',
+      text: `${parsed.profiles.length} boarders, ${parsed.expenses.length} expenses, ${parsed.payments.length} payments.`,
+      background: '#1c1c22',
+      color: '#e8e6df',
+      confirmButtonColor: '#c9a15a',
+      timer: 2200,
+      timerProgressBar: true,
+    });
+  }
+
+  function validateRecordsShape(data) {
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+      return 'Expected a JSON object at the top level, not an array or a plain value.';
+    }
+    const requiredArrayFields = ['profiles', 'expenses', 'payments'];
+    const missingFields = requiredArrayFields.filter((field) => !Array.isArray(data[field]));
+    if (missingFields.length > 0) {
+      return `Missing expected list${missingFields.length > 1 ? 's' : ''}: ${missingFields.join(', ')}.`;
+    }
+    return null;
+  }
+
+  function showError(title, message) {
+    Swal.fire({
+      icon: 'error',
+      title,
+      text: message,
+      background: '#1c1c22',
+      color: '#e8e6df',
+      confirmButtonColor: '#c9a15a',
+    });
+  }
+
+  /* ==========================================================
+     DRAG / DROP / BROWSE WIRING
+     ========================================================== */
+  browseButton.addEventListener('click', () => fileInput.click());
+  loadAnotherButton.addEventListener('click', () => fileInput.click());
+
+  fileInput.addEventListener('change', (event) => {
+    readFile(event.target.files[0]);
+    fileInput.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach((eventName) => {
+    dropzone.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      dropzone.classList.add('is-dragging');
+    });
+  });
+
+  ['dragleave', 'drop'].forEach((eventName) => {
+    dropzone.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      dropzone.classList.remove('is-dragging');
+    });
+  });
+
+  dropzone.addEventListener('drop', (event) => {
+    readFile(event.dataTransfer.files[0]);
+  });
+
+  loadAnotherButton.addEventListener('click', () => {
+    workspace.classList.remove('is-visible');
+    dropzone.style.display = 'block';
+  });
+
+  /* ==========================================================
+     TAB SWITCHING
+     ========================================================== */
+  document.querySelectorAll('.tab-button').forEach((button) => {
+    button.addEventListener('click', () => {
+      const targetTab = button.dataset.tab;
+
+      document.querySelectorAll('.tab-button').forEach((otherButton) => {
+        const isTarget = otherButton === button;
+        otherButton.classList.toggle('is-active', isTarget);
+        otherButton.setAttribute('aria-selected', String(isTarget));
+      });
+
+      document.querySelectorAll('.tab-panel').forEach((panel) => {
+        panel.classList.toggle('is-active', panel.dataset.panel === targetTab);
+      });
+    });
+  });
+
+  /* ==========================================================
+     RENDER ORCHESTRATION
+     ========================================================== */
+  function renderEverything() {
+    renderOverview();
+    renderBoarders();
+    renderExpenses();
+    renderPayments();
+  }
+
+  /* ==========================================================
+     OVERVIEW TAB
+     ========================================================== */
+  function renderOverview() {
+    const { profiles, expenses, payments } = state.records;
+
+    renderStatCards(profiles, expenses, payments);
+    renderCategoryChart(expenses);
+    renderMethodChart(payments);
+    renderBalanceChart(profiles);
+
+    const latestExport = state.records.exportedAt ? formatDate(state.records.exportedAt) : null;
+    document.getElementById('overview-hint').textContent = latestExport ? `Exported ${latestExport}` : '';
+  }
+
+  function renderStatCards(profiles, expenses, payments) {
+    const activeBoarders = profiles.filter((profile) => profile.is_active).length;
+    const netBalance = profiles.reduce((total, profile) => total + Number(profile.balance || 0), 0);
+    const pendingExpenses = expenses.filter((expense) => expense.status === 'Pending');
+    const pendingTotal = pendingExpenses.reduce((total, expense) => total + Number(expense.amount || 0), 0);
+    const paymentsTotal = payments.reduce((total, payment) => total + Number(payment.amount || 0), 0);
+
+    const cards = [
+      {
+        label: 'Boarders',
+        icon: STAT_ICONS.users,
+        value: String(profiles.length),
+        sub: `${activeBoarders} active`,
+        accent: 'var(--brass)',
+      },
+      {
+        label: 'Net balance',
+        icon: STAT_ICONS.scale,
+        value: formatCurrency(netBalance),
+        sub: netBalance >= 0 ? 'owed to the house, combined' : 'in credit, combined',
+        accent: netBalance >= 0 ? 'var(--debit)' : 'var(--credit)',
+      },
+      {
+        label: 'Pending charges',
+        icon: STAT_ICONS.clock,
+        value: formatCurrency(pendingTotal),
+        sub: `${pendingExpenses.length} of ${expenses.length} expenses`,
+        accent: 'var(--pending)',
+      },
+      {
+        label: 'Payments received',
+        icon: STAT_ICONS.wallet,
+        value: formatCurrency(paymentsTotal),
+        sub: `${payments.length} recorded`,
+        accent: 'var(--credit)',
+      },
+    ];
+
+    const grid = document.getElementById('stat-grid');
+    grid.innerHTML = cards.map((card) => `
+      <div class="stat-card" style="--accent-color:${card.accent}">
+        <div class="stat-label">${card.icon} ${card.label}</div>
+        <div class="stat-value">${card.value}</div>
+        <div class="stat-sub">${card.sub}</div>
+      </div>
+    `).join('');
+  }
+
+  const STAT_ICONS = {
+    users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    scale: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="m7 8-4 8a4.5 4.5 0 0 0 8 0Z"/><path d="m21 8-4 8a4.5 4.5 0 0 0 8 0Z"/><path d="M7 8h10"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>',
+  };
+
+  function renderCategoryChart(expenses) {
+    const totalsByCategory = groupSumBy(expenses, (expense) => expense.category, (expense) => expense.amount);
+    const labels = Object.keys(totalsByCategory);
+    const values = Object.values(totalsByCategory);
+
+    if (state.categoryChart) state.categoryChart.destroy();
+    state.categoryChart = new Chart(document.getElementById('chart-categories'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Total charged',
+          data: values,
+          backgroundColor: '#c9a15a',
+          borderRadius: 5,
+          maxBarThickness: 42,
+        }],
+      },
+      options: chartOptions('Expenses by category', (value) => formatCurrency(value)),
+    });
+  }
+
+  function renderMethodChart(payments) {
+    const totalsByMethod = groupSumBy(payments, (payment) => payment.method || 'Unspecified', (payment) => payment.amount);
+    const labels = Object.keys(totalsByMethod);
+    const values = Object.values(totalsByMethod);
+
+    if (state.methodChart) state.methodChart.destroy();
+    state.methodChart = new Chart(document.getElementById('chart-methods'), {
+      type: 'doughnut',
+      data: {
+        labels,
+        datasets: [{
+          data: values,
+          backgroundColor: ['#6fae7f', '#c9a15a', '#7d94c7', '#c76a5f', '#a888c9'],
+          borderColor: '#1c1c22',
+          borderWidth: 3,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          title: { display: true, text: 'Payments by method', color: '#9d9ba3', font: { family: 'Outfit', size: 12.5, weight: '600' }, padding: { bottom: 14 } },
+          legend: { position: 'bottom', labels: { color: '#9d9ba3', font: { family: 'Outfit', size: 11.5 }, boxWidth: 10, padding: 12 } },
+          tooltip: { callbacks: { label: (context) => `${context.label}: ${formatCurrency(context.parsed)}` } },
+        },
+      },
+    });
+  }
+
+  function renderBalanceChart(profiles) {
+    const sorted = [...profiles].sort((first, second) => Number(second.balance) - Number(first.balance));
+    const labels = sorted.map((profile) => profile.name);
+    const values = sorted.map((profile) => Number(profile.balance) || 0);
+    const colors = values.map((value) => (value >= 0 ? '#c76a5f' : '#6fae7f'));
+
+    if (state.balanceChart) state.balanceChart.destroy();
+    state.balanceChart = new Chart(document.getElementById('chart-balances'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          data: values,
+          backgroundColor: colors,
+          borderRadius: 5,
+          maxBarThickness: 34,
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: (context) => formatCurrency(context.parsed.x) } },
+        },
+        scales: {
+          x: { ticks: { color: '#6b6975', font: { family: 'JetBrains Mono', size: 10.5 }, callback: (value) => formatCurrency(value) }, grid: { color: '#232329' } },
+          y: { ticks: { color: '#9d9ba3', font: { family: 'Outfit', size: 12 } }, grid: { display: false } },
+        },
+      },
+    });
+  }
+
+  function groupSumBy(records, keyGetter, valueGetter) {
+    const totals = {};
+    records.forEach((record) => {
+      const key = keyGetter(record);
+      totals[key] = (totals[key] || 0) + Number(valueGetter(record) || 0);
+    });
+    return totals;
+  }
+
+  function chartOptions(titleText, tooltipFormatter) {
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        title: { display: true, text: titleText, color: '#9d9ba3', font: { family: 'Outfit', size: 12.5, weight: '600' }, padding: { bottom: 14 } },
+        legend: { display: false },
+        tooltip: { callbacks: { label: (context) => tooltipFormatter(context.parsed.y) } },
+      },
+      scales: {
+        x: { ticks: { color: '#9d9ba3', font: { family: 'Outfit', size: 11.5 } }, grid: { display: false } },
+        y: { ticks: { color: '#6b6975', font: { family: 'JetBrains Mono', size: 10.5 }, callback: (value) => tooltipFormatter(value) }, grid: { color: '#232329' } },
+      },
+    };
+  }
+
+  /* ==========================================================
+     BOARDERS TAB
+     ========================================================== */
+  function renderBoarders() {
+    const { profiles } = state.records;
+    populateSelectOptions(document.getElementById('boarder-role-filter'), profiles.map((profile) => profile.role), 'All roles');
+    drawBoarderGrid();
+  }
+
+  function drawBoarderGrid() {
+    const { profiles } = state.records;
+    const searchTerm = document.getElementById('boarder-search').value.trim().toLowerCase();
+    const roleFilter = document.getElementById('boarder-role-filter').value;
+    const sortMode = document.getElementById('boarder-sort').value;
+
+    let filtered = profiles.filter((profile) => {
+      const matchesSearch = !searchTerm
+        || profile.name.toLowerCase().includes(searchTerm)
+        || profile.username.toLowerCase().includes(searchTerm);
+      const matchesRole = roleFilter === 'all' || profile.role === roleFilter;
+      return matchesSearch && matchesRole;
+    });
+
+    filtered = sortBoarders(filtered, sortMode);
+
+    const grid = document.getElementById('boarder-grid');
+    if (filtered.length === 0) {
+      grid.innerHTML = '<p class="empty-row-message">No boarders match those filters.</p>';
+      return;
+    }
+
+    grid.innerHTML = filtered.map(buildBoarderCardHtml).join('');
+  }
+
+  function sortBoarders(profiles, sortMode) {
+    const sorted = [...profiles];
+    switch (sortMode) {
+      case 'balance-asc':
+        return sorted.sort((first, second) => first.balance - second.balance);
+      case 'name-asc':
+        return sorted.sort((first, second) => first.name.localeCompare(second.name));
+      case 'recent':
+        return sorted.sort((first, second) => new Date(second.created_at) - new Date(first.created_at));
+      case 'balance-desc':
+      default:
+        return sorted.sort((first, second) => second.balance - first.balance);
+    }
+  }
+
+  function buildBoarderCardHtml(profile) {
+    const balanceClass = profile.balance > 0 ? 'value-debit' : profile.balance < 0 ? 'value-credit' : 'value-neutral';
+    const balanceLabel = profile.balance > 0 ? 'Owes the house' : profile.balance < 0 ? 'In credit' : 'Settled';
+    const avatarColor = colorForName(profile.name);
+    const roleBadgeClass = profile.role === 'Admin' ? 'badge-admin' : 'badge-boarder';
+    const statusBadgeClass = profile.is_active ? 'badge-active' : 'badge-inactive';
+
+    return `
+      <div class="boarder-card">
+        <div class="boarder-card-top">
+          <div class="avatar" style="background:${avatarColor}">${escapeHtml(initialsFor(profile.name))}</div>
+          <div class="boarder-name-block">
+            <div class="boarder-name">${escapeHtml(profile.name)}</div>
+            <div class="boarder-username">@${escapeHtml(profile.username)}</div>
+          </div>
+        </div>
+        <div class="boarder-card-tags">
+          <span class="badge ${roleBadgeClass}">${escapeHtml(profile.role)}</span>
+          <span class="badge ${statusBadgeClass}">${profile.is_active ? 'Active' : 'Inactive'}</span>
+        </div>
+        <div class="boarder-balance-row">
+          <span class="boarder-balance-label">${balanceLabel}</span>
+          <span class="boarder-balance-value ${balanceClass}">${formatCurrency(Math.abs(profile.balance))}</span>
+        </div>
+        <div class="boarder-card-since">Since ${formatDate(profile.created_at)}</div>
+      </div>
+    `;
+  }
+
+  document.getElementById('boarder-search').addEventListener('input', drawBoarderGrid);
+  document.getElementById('boarder-role-filter').addEventListener('change', drawBoarderGrid);
+  document.getElementById('boarder-sort').addEventListener('change', drawBoarderGrid);
+
+  /* ==========================================================
+     EXPENSES TAB
+     ========================================================== */
+  function renderExpenses() {
+    const { expenses } = state.records;
+    populateSelectOptions(document.getElementById('expense-category-filter'), expenses.map((expense) => expense.category), 'All categories');
+    populateSelectOptions(document.getElementById('expense-status-filter'), expenses.map((expense) => expense.status), 'All statuses');
+    drawExpenseTable();
+  }
+
+  function drawExpenseTable() {
+    const { expenses } = state.records;
+    const searchTerm = document.getElementById('expense-search').value.trim().toLowerCase();
+    const categoryFilter = document.getElementById('expense-category-filter').value;
+    const statusFilter = document.getElementById('expense-status-filter').value;
+
+    let filtered = expenses.filter((expense) => {
+      const boarderName = expense.profiles?.name || '';
+      const matchesSearch = !searchTerm
+        || boarderName.toLowerCase().includes(searchTerm)
+        || (expense.description || '').toLowerCase().includes(searchTerm);
+      const matchesCategory = categoryFilter === 'all' || expense.category === categoryFilter;
+      const matchesStatus = statusFilter === 'all' || expense.status === statusFilter;
+      return matchesSearch && matchesCategory && matchesStatus;
+    });
+
+    filtered = sortRecords(filtered, state.expenseSort, {
+      boarder: (expense) => expense.profiles?.name || '',
+      category: (expense) => expense.category,
+      amount: (expense) => Number(expense.amount),
+      status: (expense) => expense.status,
+      due: (expense) => new Date(expense.due_date).getTime(),
+      created: (expense) => new Date(expense.created_at).getTime(),
+    });
+
+    const tableBody = document.getElementById('expense-table-body');
+    if (filtered.length === 0) {
+      tableBody.innerHTML = '<tr><td colspan="6" class="empty-row-message">No expenses match those filters.</td></tr>';
+    } else {
+      tableBody.innerHTML = filtered.map(buildExpenseRowHtml).join('');
+    }
+
+    document.getElementById('expense-count-label').textContent = `Showing ${filtered.length} of ${expenses.length} expenses`;
+  }
+
+  function buildExpenseRowHtml(expense) {
+    const boarderName = expense.profiles?.name || 'Unknown';
+    const statusBadgeClass = expense.status === 'Paid' ? 'badge-paid' : 'badge-pending';
+
+    return `
+      <tr>
+        <td>
+          <div class="cell-person">
+            <div class="mini-avatar" style="background:${colorForName(boarderName)}">${escapeHtml(initialsFor(boarderName))}</div>
+            ${escapeHtml(boarderName)}
+          </div>
+        </td>
+        <td><span class="category-pill">${escapeHtml(expense.category)}</span></td>
+        <td class="cell-amount">${formatCurrency(expense.amount)}</td>
+        <td><span class="badge ${statusBadgeClass}">${escapeHtml(expense.status)}</span></td>
+        <td class="cell-mono">${formatDate(expense.due_date)}</td>
+        <td class="cell-mono">${formatDate(expense.created_at)}</td>
+      </tr>
+    `;
+  }
+
+  document.getElementById('expense-search').addEventListener('input', drawExpenseTable);
+  document.getElementById('expense-category-filter').addEventListener('change', drawExpenseTable);
+  document.getElementById('expense-status-filter').addEventListener('change', drawExpenseTable);
+  wireSortableHeaders('expense-table', state.expenseSort, drawExpenseTable);
+
+  /* ==========================================================
+     PAYMENTS TAB
+     ========================================================== */
+  function renderPayments() {
+    const { payments } = state.records;
+    populateSelectOptions(document.getElementById('payment-category-filter'), payments.map((payment) => payment.category), 'All categories');
+    populateSelectOptions(document.getElementById('payment-method-filter'), payments.map((payment) => payment.method || 'Unspecified'), 'All methods');
+    drawPaymentTable();
+  }
+
+  function drawPaymentTable() {
+    const { payments } = state.records;
+    const searchTerm = document.getElementById('payment-search').value.trim().toLowerCase();
+    const categoryFilter = document.getElementById('payment-category-filter').value;
+    const methodFilter = document.getElementById('payment-method-filter').value;
+
+    let filtered = payments.filter((payment) => {
+      const boarderName = payment.profiles?.name || '';
+      const matchesSearch = !searchTerm || boarderName.toLowerCase().includes(searchTerm);
+      const matchesCategory = categoryFilter === 'all' || payment.category === categoryFilter;
+      const matchesMethod = methodFilter === 'all' || (payment.method || 'Unspecified') === methodFilter;
+      return matchesSearch && matchesCategory && matchesMethod;
+    });
+
+    filtered = sortRecords(filtered, state.paymentSort, {
+      boarder: (payment) => payment.profiles?.name || '',
+      category: (payment) => payment.category,
+      method: (payment) => payment.method || '',
+      amount: (payment) => Number(payment.amount),
+      date: (payment) => new Date(payment.date).getTime(),
+    });
+
+    const tableBody = document.getElementById('payment-table-body');
+    if (filtered.length === 0) {
+      tableBody.innerHTML = '<tr><td colspan="5" class="empty-row-message">No payments match those filters.</td></tr>';
+    } else {
+      tableBody.innerHTML = filtered.map(buildPaymentRowHtml).join('');
+    }
+
+    document.getElementById('payment-count-label').textContent = `Showing ${filtered.length} of ${payments.length} payments`;
+  }
+
+  function buildPaymentRowHtml(payment) {
+    const boarderName = payment.profiles?.name || 'Unknown';
+
+    return `
+      <tr>
+        <td>
+          <div class="cell-person">
+            <div class="mini-avatar" style="background:${colorForName(boarderName)}">${escapeHtml(initialsFor(boarderName))}</div>
+            ${escapeHtml(boarderName)}
+          </div>
+        </td>
+        <td><span class="category-pill">${escapeHtml(payment.category)}</span></td>
+        <td><span class="badge badge-boarder">${escapeHtml(payment.method || 'Unspecified')}</span></td>
+        <td class="cell-amount value-credit">${formatCurrency(payment.amount)}</td>
+        <td class="cell-mono">${formatDate(payment.date)}</td>
+      </tr>
+    `;
+  }
+
+  document.getElementById('payment-search').addEventListener('input', drawPaymentTable);
+  document.getElementById('payment-category-filter').addEventListener('change', drawPaymentTable);
+  document.getElementById('payment-method-filter').addEventListener('change', drawPaymentTable);
+  wireSortableHeaders('payment-table', state.paymentSort, drawPaymentTable);
+
+  /* ==========================================================
+     SHARED SORT HELPERS
+     ========================================================== */
+  function sortRecords(records, sortState, valueGettersByKey) {
+    const getValue = valueGettersByKey[sortState.key];
+    if (!getValue) return records;
+
+    const sorted = [...records].sort((first, second) => {
+      const firstValue = getValue(first);
+      const secondValue = getValue(second);
+      if (firstValue < secondValue) return -1;
+      if (firstValue > secondValue) return 1;
+      return 0;
+    });
+
+    return sortState.direction === 'desc' ? sorted.reverse() : sorted;
+  }
+
+  function wireSortableHeaders(tableId, sortState, redrawFunction) {
+    const headers = document.querySelectorAll(`#${tableId} thead th`);
+    headers.forEach((header) => {
+      header.addEventListener('click', () => {
+        const sortKey = header.dataset.sort;
+        if (sortState.key === sortKey) {
+          sortState.direction = sortState.direction === 'asc' ? 'desc' : 'asc';
+        } else {
+          sortState.key = sortKey;
+          sortState.direction = 'asc';
+        }
+        headers.forEach((otherHeader) => otherHeader.classList.toggle('is-sorted', otherHeader === header));
+        redrawFunction();
+      });
+    });
+  }
+
+}());
+</script>
+</body>
+</html>
